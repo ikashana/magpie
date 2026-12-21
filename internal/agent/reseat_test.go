@@ -368,3 +368,35 @@ func TestReseatKeepsEveryAgentConnected(t *testing.T) {
 		})
 	}
 }
+
+// #10407: when a model is taken off a provider's exposed list while the
+// provider still resolves it (untick, Best in family, or pushed past the
+// served cap), Reseat must still move an agent off it using its updated
+// option list instead of leaving a dangling start model.
+func TestReseatDelistedModel(t *testing.T) {
+	reseatHome(t)
+	c, h := mustFind(t, "claude"), mustFind(t, "hermes")
+	mustApply(t, c, "model", "cop/only-here")
+	mustApply(t, h, "model", "magpie/cop/only-here")
+
+	moves, err := Reseat(func() error {
+		return provider.SetModels("cop", []string{"gpt-5", "claude-sonnet-4.5"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(moves) != 2 {
+		t.Fatalf("moves = %+v, want 2 moves", moves)
+	}
+	for _, m := range moves {
+		if m.From != "cop/only-here" || m.Error != "" {
+			t.Errorf("unexpected move: %+v", m)
+		}
+	}
+	if got := c.Field("model").Get(); got == "cop/only-here" || !c.Wired() {
+		t.Errorf("claude model = %q (wired %v), want moved off cop/only-here", got, c.Wired())
+	}
+	if got := h.Field("model").Get(); got == "magpie/cop/only-here" || !h.Wired() {
+		t.Errorf("hermes model = %q (wired %v), want moved off magpie/cop/only-here", got, h.Wired())
+	}
+}
