@@ -102,18 +102,21 @@ func Reseat(change func() error) ([]Move, error) {
 	// would have followed it, whatever model of its own there is for it
 	for i := len(before) - 1; i >= 0; i-- {
 		p := before[i]
-		if served(p.ref) {
-			continue
-		}
 		f := p.a.Field(p.key)
 		vals := p.a.Values()
 		// changed already, with another field
 		if f == nil || !p.a.samePick(vals[p.key], p.val) {
 			continue
 		}
+		var opts []Option
+		if f.Options != nil {
+			opts = f.Options(vals)
+		}
+		if served(p.ref) && (f.Options == nil || hasListedRef(opts, p.ref)) {
+			continue
+		}
 		var to Option
 		if f.Options != nil {
-			opts := f.Options(vals)
 			to = sameModel(opts, p.ref, p.a.ID)
 			// the same model elsewhere keeps the agent's suffix after it
 			// (omp's thinking level); another model, or the agent's own
@@ -170,6 +173,28 @@ func (a *Agent) samePick(now, before string) bool {
 	m2, s2, one2 := a.split(before)
 	return one1 && one2 && s1 == s2 && provider.IsGroupRef(m1) &&
 		provider.CanonicalRef(m1) == provider.CanonicalRef(m2)
+}
+
+// hasListedRef reports whether ref is still present in an agent's current
+// option list (comparing auto-group refs canonically, as samePick does).
+// Checking this alongside served ensures Reseat also moves an agent off a
+// model that was unticked or dropped past the served cap while its provider
+// still resolves it (#10407).
+func hasListedRef(opts []Option, ref string) bool {
+	canon := provider.IsGroupRef(ref)
+	want := ref
+	if canon {
+		want = provider.CanonicalRef(ref)
+	}
+	for _, o := range opts {
+		if o.Ref == "" {
+			continue
+		}
+		if o.Ref == ref || (canon && provider.IsGroupRef(o.Ref) && provider.CanonicalRef(o.Ref) == want) {
+			return true
+		}
+	}
+	return false
 }
 
 // served: magpie takes requests for the catalog model.
